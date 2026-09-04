@@ -16,6 +16,8 @@ services:
             - '../src/DependencyInjection/'
             - '../src/Guardian.php'
             - '../src/Controller/EntitlementResponses.php'
+            # An interface, aliased to TrustAnchors below.
+            - '../src/Checker/SignatureVerifier.php'
             # RegistrationSummary is not a container service: Contao's DCA
             # input_field_callback instantiates it with `new`
             # (System::importStatic), so it self-fetches collaborators from
@@ -85,6 +87,11 @@ services:
     Vtinnovations\Guardian\Checker\TrustAnchors:
         public: true
 
+    # The verification contract the package seal and request authorizer depend
+    # on. One shipped implementation; the interface only exists so the flow
+    # built on top of verification stays testable against a local key.
+    Vtinnovations\Guardian\Checker\SignatureVerifier: '@Vtinnovations\Guardian\Checker\TrustAnchors'
+
     Vtinnovations\Guardian\Service\HostInventory:
         public: true
 
@@ -95,6 +102,13 @@ services:
             $acceptedTiers:  '%vtinnovations_guardian.tiers%'
 
     Vtinnovations\Guardian\External\ExchangeJournal:
+        arguments:
+            $projectDir: '%kernel.project_dir%'
+
+    # Client half of the signed refresh lease: re-runs the authenticated
+    # exchange as the deadline approaches so a revocation is eventually applied
+    # even when push delivery to this installation never arrived.
+    Vtinnovations\Guardian\Cron\LeaseRefreshCron:
         arguments:
             $projectDir: '%kernel.project_dir%'
 

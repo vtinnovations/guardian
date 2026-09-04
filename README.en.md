@@ -146,6 +146,7 @@ Central interface: **Contao → Settings → Guardian Licence management** (serv
 - Verification against `https://www.v-t.one/api/v1/verify`, product `vt-guardian`, project slug `guardian`.
 - **Every** tier (Trial, Free, Pro) requires an activated, signed licence key. There is no anonymous free mode and no locally-startable trial period — validity periods come exclusively from signed server data and cannot be reset by reinstalling, or clearing cache/files.
 - The licence record is stored as exact bytes under `var/updater/registration.json`, together with the signed integrity envelope (`registration.seal`) and the bound domain (`registration.scope`). Any change to any of these files results in "unlicensed" on the next read — there is no read path around the signature check.
+- A signed negative state (`validation_status` = `revoked`/`expired`) is additionally retained as a self-authenticating **tombstone** at `var/updater/registration.tomb` (+ `.tomb.seal`). The highest accepted version therefore survives: restoring an older, historically valid `registration.json` from backup does **not** undo a revocation. Only a strictly newer signed `valid` state, or an explicit removal by the administrator, clears the tombstone.
 - Binding is to the exact hostname(s) configured on the website root pages (signed). No wildcard, no suffix matching, no automatic `www`/apex equivalence. For installations without a configured root domain, the domain inventory can be extended via `VTINNOVATIONS_GUARDIAN_DOMAINS` (comma-separated list).
 - Network errors, timeouts and 5xx responses **never delete** a valid licence. Only a successfully verified response, or an explicit removal by the administrator, changes the state.
 - Signatures: Ed25519, pinned key `vtone-2026a`. Without PHP `sodium`, nothing can be verified — the installation stays unlicensed (fail closed).
@@ -162,7 +163,8 @@ Central interface: **Contao → Settings → Guardian Licence management** (serv
 | Licence expired (no fallback) | All licensed features disabled |
 | Licence not yet valid | All licensed features disabled |
 | Domain not covered by the licence | All licensed features disabled |
-| Licence withdrawn by the server / package not supported / invalid | All licensed features disabled |
+| Licence withdrawn by the server (`revoked`) / package not supported / invalid | All licensed features disabled |
+| Online-refresh deadline passed, grace window elapsed | Signed fallback only (if permitted), otherwise all licensed features disabled |
 
 Trial and Pro are entitlement-equivalent (full feature set); the only difference is the time limit on the signed record.
 
@@ -175,6 +177,13 @@ POST /rest/api/v1/guardian-license-updater
 ```
 
 The endpoint sits deliberately outside the backend login (server-to-server) and is instead cryptographically authenticated: signed method, path, request ID, timestamp, nonce and body hash. Replays are blocked via a replay ledger (`var/updater/exchange.journal`); an exact retry returns `already_processed`, older versions are rejected.
+
+There is **one** outer operation, `action=license_update`. Withdrawal is not a separate verb — it is a signed authoritative state inside the normal package:
+
+- **Revocation / withdrawal:** `validation_status=revoked` in the signed record. The target host (`license_domain`) is deliberately allowed to be **absent** from `license_domains` — that is how a domain transfer is expressed. Packet authenticity and entitlement outcome are separate: a fully authentic packet can state that this installation is no longer entitled to Pro.
+- **Domain transfer A → B:** one new version, from which two installation-specific packages are produced — A receives `revoked` with the new domain set that no longer contains A, B receives its `valid` state. A disables the protected features immediately, B enables them.
+- **Rollback resistance:** see the tombstone above — the highest accepted version survives any file restore.
+- **Push is not sufficient:** an installation may be offline or firewalled, so the signed online-refresh lease (`license_refresh_required_at` / `license_grace_until`, optional signed fields in schema 2) applies. Past the deadline an hourly cron re-runs the ordinary refresh; a transient failure carries only to the signed grace cutoff, after which protected features fail closed until a newer valid state is obtained. "Lifetime" defers normal expiry, not this lease.
 
 > **Multi-node deployments:** the ledger and licence state live on the filesystem under `var/`. Multiple nodes without a shared `var/` need a transactional, shared store.
 
@@ -227,6 +236,8 @@ Working data lives under `var/updater/` (jobs, logs, backups, runtime configurat
 Everything lives under `var/updater/`, including:
 
 - `registration.json` / `.seal` / `.scope` — licence record, integrity envelope, bound domain
+- `registration.tomb` / `.tomb.seal` — signed tombstone: highest accepted negative state (rollback resistance)
+- `lease.attempt` — timestamp of the last online refresh attempt made for the signed lease
 - `exchange.journal` — replay ledger for server-initiated updates
 - `job.json` / `job.log` — the current update/restore job and its live log
 - `backup/<timestamp>/` — backup archives and manifest

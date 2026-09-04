@@ -14,6 +14,7 @@ declare(strict_types=1);
 namespace Vtinnovations\Guardian\Security;
 
 use Symfony\Component\HttpFoundation\Request;
+use Vtinnovations\Guardian\Checker\SignatureVerifier;
 use Vtinnovations\Guardian\Checker\TrustAnchors;
 use Vtinnovations\Guardian\External\ServiceEndpoints;
 use Vtinnovations\Guardian\Service\CanonicalForm;
@@ -57,7 +58,7 @@ class RequestAuthorizer
     private const ALGORITHM = 'ed25519';
 
     public function __construct(
-        private readonly TrustAnchors $anchors,
+        private readonly SignatureVerifier $anchors,
         private readonly CanonicalForm $canonical,
     ) {
     }

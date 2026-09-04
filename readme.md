@@ -146,6 +146,7 @@ Zentrale Oberfläche: **Contao → Einstellungen → Guardian Licence management
 - Prüfung gegen `https://www.v-t.one/api/v1/verify`, Produkt `vt-guardian`, Projekt-Slug `guardian`.
 - **Jede** Stufe (Trial, Free, Pro) benötigt einen aktivierten, signierten Lizenzschlüssel. Es gibt keinen anonymen Free-Modus und keine lokal startbare Testphase — Laufzeiten kommen ausschließlich aus signierten Server-Daten und lassen sich durch Neuinstallation, Cache- oder Dateilöschung nicht zurücksetzen.
 - Der Lizenzdatensatz wird als exakte Bytes unter `var/updater/registration.json` abgelegt, zusammen mit dem signierten Integritäts-Envelope (`registration.seal`) und der gebundenen Domain (`registration.scope`). Jede Änderung an einer dieser Dateien führt beim nächsten Lesen zu „unlizenziert" — es gibt keinen Lesepfad an der Signaturprüfung vorbei.
+- Ein signierter negativer Zustand (`validation_status` = `revoked`/`expired`) wird zusätzlich als selbst-authentifizierender **Grabstein** unter `var/updater/registration.tomb` (+ `.tomb.seal`) festgehalten. Die höchste jemals akzeptierte Version bleibt damit erhalten: das Zurückspielen einer älteren, früher gültigen `registration.json` aus einem Backup hebt einen Widerruf **nicht** auf. Nur ein streng neuerer signierter `valid`-Zustand oder eine ausdrückliche Entfernung durch den Administrator löscht den Grabstein.
 - Bindung erfolgt exakt an Hostnamen aus den auf den Website-Root-Seiten konfigurierten Domains (signiert). Kein Wildcard, kein Suffix-Matching, kein automatisches `www`/Apex-Äquivalent. Für Installationen ohne gesetzte Root-Domain lässt sich die Domain-Inventur über `VTINNOVATIONS_GUARDIAN_DOMAINS` (Komma-Liste) ergänzen.
 - Netzwerkfehler, Timeouts und 5xx **löschen niemals** eine gültige Lizenz. Nur eine erfolgreich verifizierte Antwort oder eine ausdrückliche Entfernung durch den Administrator ändern den Zustand.
 - Signaturen: Ed25519, gepinnter Schlüssel `vtone-2026a`. Ohne PHP-`sodium` kann nichts verifiziert werden — dann bleibt die Installation unlizenziert (fail closed).
@@ -162,7 +163,8 @@ Zentrale Oberfläche: **Contao → Einstellungen → Guardian Licence management
 | Lizenz abgelaufen (ohne Fallback) | Alle lizenzierten Funktionen deaktiviert |
 | Lizenz noch nicht gültig | Alle lizenzierten Funktionen deaktiviert |
 | Domain nicht in der Lizenz enthalten | Alle lizenzierten Funktionen deaktiviert |
-| Lizenz vom Server zurückgezogen / Lizenzpaket nicht unterstützt / ungültig | Alle lizenzierten Funktionen deaktiviert |
+| Lizenz vom Server zurückgezogen (`revoked`) / Lizenzpaket nicht unterstützt / ungültig | Alle lizenzierten Funktionen deaktiviert |
+| Online-Prüffrist überschritten, Kulanzfenster abgelaufen | Nur der signierte Fallback (falls erlaubt), sonst alle lizenzierten Funktionen deaktiviert |
 
 Trial und Pro sind entitlement-technisch identisch (voller Funktionsumfang); der Unterschied liegt ausschließlich in der zeitlichen Befristung des signierten Datensatzes.
 
@@ -175,6 +177,13 @@ POST /rest/api/v1/guardian-license-updater
 ```
 
 Der Endpunkt liegt bewusst außerhalb des Backend-Logins (Server-zu-Server) und ist stattdessen kryptografisch authentifiziert: signierte Methode, Pfad, Request-ID, Timestamp, Nonce und Body-Hash. Wiedereinspielungen werden über ein Replay-Ledger (`var/updater/exchange.journal`) abgewehrt; ein exakter Retry liefert `already_processed`, ältere Versionen werden abgelehnt.
+
+Es gibt **eine** äußere Operation, `action=license_update`. Ein Entzug ist keine eigene Verb-Route, sondern ein signierter autoritativer Zustand innerhalb des normalen Pakets:
+
+- **Widerruf / Entzug:** `validation_status=revoked` im signierten Datensatz. Der Ziel-Host (`license_domain`) darf dabei bewusst **nicht** mehr in `license_domains` enthalten sein — genau so wird ein Domain-Transfer ausgedrückt. Paket-Authentizität und Entitlement-Ergebnis sind getrennt: ein voll authentisches Paket kann aussagen, dass diese Installation kein Pro mehr hat.
+- **Domain-Transfer A → B:** eine neue Version, aus der zwei installations­spezifische Pakete erzeugt werden — A erhält `revoked` mit dem neuen Domain-Set ohne A, B erhält seinen `valid`-Zustand. A schaltet die geschützten Funktionen sofort ab, B schaltet sie frei.
+- **Rollback-Schutz:** siehe Grabstein oben — die höchste akzeptierte Version überlebt jede Datei-Wiederherstellung.
+- **Push ist nicht ausreichend:** kann eine Installation offline oder gesperrt sein, greift die signierte Online-Prüffrist (`license_refresh_required_at` / `license_grace_until`, optionale signierte Felder in Schema 2). Nach der Frist versucht ein stündlicher Cronjob die normale Aktualisierung; ein vorübergehender Fehler trägt nur bis zum signierten Kulanz-Ende, danach schließen geschützte Funktionen (fail closed), bis ein neuer gültiger Zustand vorliegt. „Lifetime" verschiebt den regulären Ablauf, nicht diese Frist.
 
 > **Mehrknoten-Betrieb:** Ledger und Lizenzzustand liegen im Dateisystem unter `var/`. Für mehrere Knoten ohne gemeinsames `var/` ist ein transaktionaler, geteilter Speicher erforderlich.
 
@@ -227,6 +236,8 @@ Arbeitsdaten liegen unter `var/updater/` (Jobs, Logs, Backups, Laufzeitkonfigura
 Alles unter `var/updater/`, unter anderem:
 
 - `registration.json` / `.seal` / `.scope` — Lizenzdatensatz, Integritäts-Envelope, gebundene Domain
+- `registration.tomb` / `.tomb.seal` — signierter Grabstein: höchste akzeptierte negative Version (Rollback-Schutz)
+- `lease.attempt` — Zeitstempel des letzten Online-Aktualisierungsversuchs für die signierte Prüffrist
 - `exchange.journal` — Replay-Ledger für server-initiierte Updates
 - `job.json` / `job.log` — aktueller Update-/Restore-Job und dessen Live-Log
 - `backup/<Zeitstempel>/` — Backup-Archive und Manifest

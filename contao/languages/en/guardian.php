@@ -574,6 +574,8 @@ $lang['license']['state_expired']              = 'Licence expired. All licensed 
 $lang['license']['state_not_yet_valid']        = 'Licence is not valid yet. All licensed features are disabled.';
 $lang['license']['state_host_not_authorised']  = 'Licence is not valid for any domain configured on this installation.';
 $lang['license']['state_issuer_withheld']      = 'Licence is no longer valid. Click "Update licence", or contact V&T Innovations.';
+$lang['license']['state_lease_refresh_required'] = 'Licence needs to be re-checked online and could not be reached in time. '
+    . 'Click "Update licence" once connectivity is restored.';
 $lang['license']['state_tier_not_accepted']    = 'Licence package is not supported by this product.';
 $lang['license']['state_absent']               = 'No licence activated. Only the dashboard and settings are available.';
 $lang['license']['state_default']              = 'No valid licence. All licensed features are disabled.';

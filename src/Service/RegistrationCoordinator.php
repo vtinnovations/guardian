@@ -14,6 +14,7 @@ declare(strict_types=1);
 namespace Vtinnovations\Guardian\Service;
 
 use Vtinnovations\Guardian\Checker\PackageSeal;
+use Vtinnovations\Guardian\Checker\SealedRecord;
 use Vtinnovations\Guardian\Checker\SealFailure;
 use Vtinnovations\Guardian\External\ExchangeFailure;
 use Vtinnovations\Guardian\External\ExchangeJournal;
@@ -216,7 +217,11 @@ class RegistrationCoordinator
             return $this->abandonPush($requestId, 403, 'operation_host_mismatch');
         }
 
-        $matched = $record->matchHost($this->inventory->configured(), $domain);
+        // Authenticity is settled. The remaining question is entitlement, and a
+        // signed `revoked`/`expired` state is a valid answer to it — including
+        // one that names a host the issuer has just removed from the authorised
+        // set. Resolve the local target accordingly.
+        $matched = $this->resolveTarget($record, $domain);
 
         if (null === $matched) {
             return $this->abandonPush($requestId, 403, 'host_not_authorised');
@@ -278,10 +283,14 @@ class RegistrationCoordinator
      */
     private function apply(\stdClass $response, string $requestHost, string $operation): array
     {
-        if ('valid' !== strtolower((string) ($response->status ?? ''))) {
-            // An authenticated denial, not a transport problem. Previous state
-            // is still preserved: the vendor's documented revocation path is an
-            // explicitly signed replacement package, never a bare "no".
+        $hasPackage = ($response->integrity ?? null) instanceof \stdClass
+            && \is_string($response->license_payload_b64 ?? null)
+            && '' !== $response->license_payload_b64;
+
+        if (!$hasPackage) {
+            // A verdict with no signed state to apply. Previous state is
+            // preserved: the vendor's revocation path is an explicitly signed
+            // package carrying validation_status=revoked, never a bare "no".
             return $this->fail('registry_denied', false, $operation);
         }
 
@@ -302,7 +311,10 @@ class RegistrationCoordinator
             return $this->fail('operation_host_mismatch', false, $operation);
         }
 
-        $matched = $record->matchHost($this->inventory->configured(), $requestHost);
+        // A signed negative state pulled through activation/refresh is an
+        // authoritative update, not a denial — this is the fallback path when
+        // push delivery to this installation never arrived.
+        $matched = $this->resolveTarget($record, $requestHost);
 
         if (null === $matched) {
             return $this->fail('host_not_authorised', false, $operation);
@@ -327,6 +339,34 @@ class RegistrationCoordinator
         ));
 
         return ['ok' => true, 'category' => RegistrationStore::OK, 'transient' => false];
+    }
+
+    /**
+     * The local host a verified record applies to.
+     *
+     * Positive state: an exact intersection between the signed authorisation
+     * set and this installation's configured hosts, preferring the request
+     * target. Copying a valid package to another site stops here.
+     *
+     * Negative state: the record names one installation for withdrawal, and the
+     * signed set no longer has to contain it. The operation host is matched
+     * against this installation's own identity instead — a configured host, or
+     * the host bound when the licence was last active — so a targeted
+     * revocation still lands even after DNS has moved on.
+     */
+    private function resolveTarget(SealedRecord $record, string $requestTarget): ?string
+    {
+        if ($record->isPositive()) {
+            return $record->matchHost($this->inventory->configured(), $requestTarget);
+        }
+
+        $host = $record->operationHost();
+
+        if (\in_array($host, $this->inventory->configured(), true)) {
+            return $host;
+        }
+
+        return '' !== $host && $host === $this->store->boundHost() ? $host : null;
     }
 
     /** @return array{ok: bool, category: string, transient: bool} */

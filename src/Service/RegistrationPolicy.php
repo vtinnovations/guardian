@@ -163,6 +163,34 @@ final class RegistrationPolicy
             return RegistrationState::none('not_yet_valid', true);
         }
 
+        // Signed refresh lease. Push delivery of a revocation cannot be
+        // guaranteed — an installation can be offline or firewalled — so a
+        // revocable entitlement also carries an online-refresh obligation.
+        // Before the deadline the local state operates normally. After it, a
+        // transient failure to reach V-T.ONE keeps protected features alive
+        // only through the signed grace window; past that they fail closed,
+        // exactly as an expiry does, until a newer valid signed state arrives.
+        // "lifetime" defers normal expiry, not this. Absent fields = no lease.
+        $refreshAt = $record->refreshRequiredAt();
+
+        if (null !== $refreshAt && $now >= $refreshAt) {
+            $graceUntil  = $record->graceUntil();
+            $withinGrace = null !== $graceUntil && $now < $graceUntil;
+
+            if (!$withinGrace) {
+                if (self::TIER_PAID === $record->tier() && $record->fallbackAvailable()) {
+                    return new RegistrationState(...[
+                        'state'        => RegistrationState::PAID_FALLBACK,
+                        'capabilities' => self::FREE_SET,
+                        'reason'       => 'lease_expired_fallback',
+                        'matchedHost'  => $matchedHost,
+                    ] + $common);
+                }
+
+                return RegistrationState::none('lease_refresh_required', true);
+            }
+        }
+
         $expires = $record->expiresAt();
         $expired = !$record->isLifetime() && null !== $expires && $now >= $expires;
 

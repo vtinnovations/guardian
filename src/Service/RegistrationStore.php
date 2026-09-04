@@ -38,6 +38,18 @@ use Vtinnovations\Guardian\External\ServiceEndpoints;
  * live copy, and roll back to the backup if the final read does not verify.
  * A crash halfway can leave a stale backup but never a record whose bytes and
  * envelope disagree.
+ *
+ * A fourth artefact, the tombstone, outlives every swap:
+ *
+ *   registration.tomb        the exact bytes of the highest-version signed
+ *   registration.tomb.seal   negative state this installation has ever accepted
+ *
+ * It is written whenever a `revoked`/`expired` record commits and is only ever
+ * cleared by an explicit administrator removal or by a strictly newer signed
+ * positive state. It is self-authenticating — the same seal verification as the
+ * live pair — so it cannot be forged or downgraded by editing var/, and it is
+ * what stops "restore an older, historically valid registration.json from
+ * backup" from undoing a revocation.
  */
 final class RegistrationStore
 {
@@ -80,37 +92,69 @@ final class RegistrationStore
         $this->loaded = true;
         $this->cached = null;
 
-        $bytes    = @file_get_contents($this->recordFile());
-        $sealJson = @file_get_contents($this->sealFile());
+        $live = $this->openPair($this->recordFile(), $this->sealFile());
+        $tomb = $this->openPair($this->tombFile(), $this->tombSealFile());
+
+        // The tombstone is terminal at its version. A live positive record only
+        // supersedes it by being strictly newer — that is the sole
+        // reinstatement path, and it is a fresh signed state, never a restored
+        // file.
+        if (null !== $tomb['record']
+            && (null === $live['record'] || $live['record']->version() <= $tomb['record']->version())
+        ) {
+            $this->cached = $tomb['record'];
+            $this->reason = self::OK;
+
+            return $this->cached;
+        }
+
+        if (null !== $live['record']) {
+            $this->cached = $live['record'];
+            $this->reason = self::OK;
+
+            return $this->cached;
+        }
+
+        // Nothing usable is live. Report the live pair's diagnostic category so
+        // "corrupt" still reads differently from "absent".
+        $this->reason = $live['reason'];
+
+        return null;
+    }
+
+    /**
+     * Opens one bytes/seal pair through the full verification path.
+     *
+     * @return array{record: SealedRecord|null, reason: string}
+     */
+    private function openPair(string $recordFile, string $sealFile): array
+    {
+        $bytes    = @file_get_contents($recordFile);
+        $sealJson = @file_get_contents($sealFile);
 
         if (!\is_string($bytes) || '' === $bytes || !\is_string($sealJson) || '' === $sealJson) {
-            $this->reason = self::ABSENT;
-
-            return null;
+            return ['record' => null, 'reason' => self::ABSENT];
         }
 
         $envelope = json_decode($sealJson, false);
 
         if (!$envelope instanceof \stdClass) {
-            $this->reason = 'seal_malformed';
-
-            return null;
+            return ['record' => null, 'reason' => 'seal_malformed'];
         }
 
         try {
-            $this->cached = $this->seal->open(
-                $this->seal->packageFrom($bytes, $envelope),
-                ServiceEndpoints::PROJECT,
-                ServiceEndpoints::SLUG,
-                $this->acceptedTiers,
-            );
-            $this->reason = self::OK;
+            return [
+                'record' => $this->seal->open(
+                    $this->seal->packageFrom($bytes, $envelope),
+                    ServiceEndpoints::PROJECT,
+                    ServiceEndpoints::SLUG,
+                    $this->acceptedTiers,
+                ),
+                'reason' => self::OK,
+            ];
         } catch (SealFailure $failure) {
-            $this->reason = $failure->category;
-            $this->cached = null;
+            return ['record' => null, 'reason' => $failure->category];
         }
-
-        return $this->cached;
     }
 
     /** Diagnostic category for the last read. Never a bypass. */
@@ -230,9 +274,17 @@ final class RegistrationStore
                 return self::WRITE_FAILED;
             }
 
+            // The live pair is now the accepted state. Reflect it in the
+            // tombstone: an authentic negative state raises (or creates) the
+            // tombstone at its version; a strictly newer positive state is an
+            // authoritative reinstatement and clears it.
+            $this->reconcileTombstone($record, $sealJson);
+
             @unlink($backupRecord);
             @unlink($backupSeal);
             @unlink($backupScope);
+
+            $this->invalidate();
 
             return self::OK;
         } finally {
@@ -247,17 +299,76 @@ final class RegistrationStore
     }
 
     /**
+     * The version of the highest signed negative state ever accepted here, or
+     * null when no tombstone is held. Used by the coordinator to answer an
+     * exact replay and by diagnostics; never a bypass.
+     */
+    public function tombstoneVersion(): ?int
+    {
+        return $this->openPair($this->tombFile(), $this->tombSealFile())['record']?->version();
+    }
+
+    /**
+     * Brings the tombstone into line with a state that has just committed.
+     *
+     * Called while the commit lock is held. A negative record is written to the
+     * tombstone at its version (the upstream version gate has already refused
+     * anything older). A positive record that is strictly newer than the held
+     * tombstone is an authoritative reinstatement and removes it. A positive
+     * record that is not newer leaves the tombstone in place — it is still the
+     * authority, which is what {@see current()} enforces.
+     */
+    private function reconcileTombstone(SealedRecord $record, string $sealJson): void
+    {
+        $held = $this->tombstoneVersion();
+
+        if ($record->isNegative()) {
+            if (null !== $held && $record->version() < $held) {
+                return;
+            }
+
+            $stagedTomb = $this->tombFile() . '.stage';
+            $stagedSeal = $this->tombSealFile() . '.stage';
+
+            try {
+                if ($this->stage($stagedTomb, $record->bytes)
+                    && $this->stage($stagedSeal, $sealJson)
+                    && $this->verifyPair($stagedTomb, $stagedSeal)
+                ) {
+                    @rename($stagedTomb, $this->tombFile());
+                    @rename($stagedSeal, $this->tombSealFile());
+                }
+            } finally {
+                foreach ([$stagedTomb, $stagedSeal] as $stale) {
+                    if (is_file($stale)) {
+                        @unlink($stale);
+                    }
+                }
+            }
+
+            return;
+        }
+
+        if (null !== $held && $record->version() > $held) {
+            @unlink($this->tombFile());
+            @unlink($this->tombSealFile());
+        }
+    }
+
+    /**
      * Removes the authoritative state.
      *
      * This is a real revocation, not a UI toggle: every protected capability
-     * returns to its unlicensed default the moment this returns.
+     * returns to its unlicensed default the moment this returns. It is also the
+     * only path that clears the tombstone — an explicit administrator action,
+     * never an automated one.
      */
     public function purge(): void
     {
         $handle = $this->acquireLock();
 
         try {
-            foreach ([$this->recordFile(), $this->sealFile(), $this->scopeFile(), $this->carryFile()] as $file) {
+            foreach ([$this->recordFile(), $this->sealFile(), $this->scopeFile(), $this->carryFile(), $this->tombFile(), $this->tombSealFile()] as $file) {
                 if (is_file($file)) {
                     @unlink($file);
                 }
@@ -472,6 +583,16 @@ final class RegistrationStore
     private function scopeFile(): string
     {
         return $this->projectDir . '/var/updater/registration.scope';
+    }
+
+    private function tombFile(): string
+    {
+        return $this->projectDir . '/var/updater/registration.tomb';
+    }
+
+    private function tombSealFile(): string
+    {
+        return $this->projectDir . '/var/updater/registration.tomb.seal';
     }
 
     private function carryFile(): string

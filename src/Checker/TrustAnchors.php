@@ -27,7 +27,7 @@ namespace Vtinnovations\Guardian\Checker;
  * allowlist all deny verification instead of degrading to "unsigned but
  * accepted". The reason codes are diagnostic only and are never a bypass.
  */
-final class TrustAnchors
+final class TrustAnchors implements SignatureVerifier
 {
     public const PURPOSE_RECORD   = 'record';
     public const PURPOSE_ENVELOPE = 'envelope';

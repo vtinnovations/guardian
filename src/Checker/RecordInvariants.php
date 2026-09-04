@@ -37,6 +37,16 @@ final class RecordInvariants
     private const MAX_HOST_LENGTH = 253;
 
     /**
+     * The authoritative entitlement outcome carried by the signed record.
+     * `valid` is the only positive state; every other value is an authentic
+     * negative state and must be accepted as a state transition, not rejected
+     * as malformed input.
+     */
+    public const STATUS_VALID   = 'valid';
+    public const STATUS_EXPIRED = 'expired';
+    public const STATUS_REVOKED = 'revoked';
+
+    /**
      * @param list<string> $acceptedTiers tier vocabulary permitted by the product model
      *
      * @throws SealFailure on the first violation
@@ -56,7 +66,18 @@ final class RecordInvariants
             throw new SealFailure('schema_invalid', 'Record key is missing or out of range.');
         }
 
-        $this->assertHostSet($doc);
+        $status = $doc->validation_status ?? null;
+        if (!\is_string($status) || '' === trim($status)) {
+            throw new SealFailure('schema_invalid', 'Record status is missing.');
+        }
+
+        // A positive state (`valid`) keeps every host rule strict. An authentic
+        // negative state — revocation, expiry, the source side of a domain
+        // transfer — is allowed to target a host the issuer has just removed
+        // from the authorised set.
+        $negative = self::STATUS_VALID !== strtolower(trim($status));
+
+        $this->assertHostSet($doc, $negative);
 
         $tier = $doc->license_package ?? null;
         if (!\is_string($tier) || !\in_array(strtolower(trim($tier)), $acceptedTiers, true)) {
@@ -103,9 +124,40 @@ final class RecordInvariants
             }
         }
 
-        $status = $doc->validation_status ?? null;
-        if (!\is_string($status) || '' === trim($status)) {
-            throw new SealFailure('schema_invalid', 'Record status is missing.');
+        $this->assertRefreshLease($doc);
+    }
+
+    /**
+     * The optional signed refresh lease.
+     *
+     * These fields are backward-compatible additions to schema 2: a record that
+     * omits them imposes no online-refresh obligation, exactly as before. When
+     * present they are signed entitlement policy, so they are validated with
+     * the same strictness as every other field — a grace cutoff that precedes
+     * its own refresh deadline is a record the issuer should never have signed.
+     *
+     * @throws SealFailure
+     */
+    private function assertRefreshLease(\stdClass $doc): void
+    {
+        $refreshAt = $doc->license_refresh_required_at ?? null;
+        $graceAt   = $doc->license_grace_until ?? null;
+
+        if (null !== $refreshAt && (!\is_int($refreshAt) || $refreshAt <= 0)) {
+            throw new SealFailure('schema_invalid', 'Refresh deadline must be a positive integer when present.');
+        }
+
+        if (null !== $graceAt && (!\is_int($graceAt) || $graceAt <= 0)) {
+            throw new SealFailure('schema_invalid', 'Grace cutoff must be a positive integer when present.');
+        }
+
+        if (\is_int($refreshAt) && \is_int($graceAt) && $graceAt < $refreshAt) {
+            throw new SealFailure('schema_invalid', 'Grace cutoff cannot precede the refresh deadline.');
+        }
+
+        // A grace cutoff without a refresh deadline has nothing to extend.
+        if (null === $refreshAt && \is_int($graceAt)) {
+            throw new SealFailure('schema_invalid', 'Grace cutoff requires a refresh deadline.');
         }
     }
 
@@ -114,14 +166,26 @@ final class RecordInvariants
      * repaired locally: an unsorted, duplicated or wildcard list is a rejected
      * record, not a list to tidy up.
      *
+     * @param bool $negative the record carries an authentic negative entitlement
+     *                       state, so the operation host is allowed to sit
+     *                       outside the authorised set and the set is allowed to
+     *                       be empty — this is how a revocation or the source
+     *                       side of a domain transfer is expressed
+     *
      * @throws SealFailure
      */
-    public function assertHostSet(\stdClass $doc): void
+    public function assertHostSet(\stdClass $doc, bool $negative = false): void
     {
         $hosts = $doc->license_domains ?? null;
 
-        if (!\is_array($hosts) || !array_is_list($hosts) || [] === $hosts) {
-            throw new SealFailure('schema_invalid', 'Record host set is missing or empty.');
+        if (!\is_array($hosts) || !array_is_list($hosts)) {
+            throw new SealFailure('schema_invalid', 'Record host set is missing.');
+        }
+
+        // A positive entitlement must authorise at least one host. A negative
+        // state may authorise none — the licence has been fully withdrawn.
+        if ([] === $hosts && !$negative) {
+            throw new SealFailure('schema_invalid', 'Record host set is empty.');
         }
 
         foreach ($hosts as $host) {
@@ -147,9 +211,14 @@ final class RecordInvariants
             throw new SealFailure('host_set_invalid', 'Record operation host is not canonical.');
         }
 
-        // Membership is exact. No apex/www, parent, child or sibling
-        // relationship grants access to a host outside this list.
-        if (!\in_array($operationHost, $hosts, true)) {
+        // Positive state: membership is exact. No apex/www, parent, child or
+        // sibling relationship grants access to a host outside this list.
+        //
+        // Negative state: the operation host names the installation receiving
+        // the tombstone. It is deliberately permitted to be absent from the new
+        // authorised set — that absence, together with an authentic negative
+        // status, is exactly the domain-transfer / revocation condition.
+        if (!$negative && !\in_array($operationHost, $hosts, true)) {
             throw new SealFailure('host_not_in_set', 'Record operation host is absent from the signed set.');
         }
 

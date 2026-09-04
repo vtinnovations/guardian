@@ -574,6 +574,8 @@ $lang['license']['state_expired']              = 'Lizenz abgelaufen. Alle lizenz
 $lang['license']['state_not_yet_valid']        = 'Lizenz ist noch nicht gültig. Alle lizenzierten Funktionen sind deaktiviert.';
 $lang['license']['state_host_not_authorised']  = 'Lizenz ist für keine der auf dieser Installation konfigurierten Domains gültig.';
 $lang['license']['state_issuer_withheld']      = 'Lizenz ist nicht mehr gültig. Klicke auf „Lizenz aktualisieren", oder kontaktiere V&T Innovations.';
+$lang['license']['state_lease_refresh_required'] = 'Lizenz muss online neu geprüft werden und war nicht rechtzeitig erreichbar. '
+    . 'Klicke auf „Lizenz aktualisieren", sobald wieder eine Verbindung besteht.';
 $lang['license']['state_tier_not_accepted']    = 'Lizenzpaket wird von diesem Produkt nicht unterstützt.';
 $lang['license']['state_absent']               = 'Keine Lizenz aktiviert. Nur Dashboard und Einstellungen sind verfügbar.';
 $lang['license']['state_default']              = 'Keine gültige Lizenz. Alle lizenzierten Funktionen sind deaktiviert.';

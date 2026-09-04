@@ -129,6 +129,7 @@ final class RegistrationSummary
             'not_yet_valid'           => $this->msg('state_not_yet_valid'),
             'host_not_authorised'     => $this->msg('state_host_not_authorised'),
             'issuer_withheld'         => $this->msg('state_issuer_withheld'),
+            'lease_refresh_required'  => $this->msg('state_lease_refresh_required'),
             'tier_not_accepted'       => $this->msg('state_tier_not_accepted'),
             RegistrationStore::ABSENT => $this->msg('state_absent'),
             default                   => $this->msg('state_default'),

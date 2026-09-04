@@ -45,7 +45,7 @@ final class PackageSeal
     private readonly RecordInvariants $invariants;
 
     public function __construct(
-        private readonly TrustAnchors $anchors,
+        private readonly SignatureVerifier $anchors,
         private readonly CanonicalForm $canonical,
         ?RecordInvariants $invariants = null,
     ) {

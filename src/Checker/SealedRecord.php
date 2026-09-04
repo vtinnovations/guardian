@@ -132,6 +132,49 @@ final class SealedRecord
         return strtolower(trim((string) ($this->document->validation_status ?? '')));
     }
 
+    /**
+     * A positive entitlement state: the issuer says this installation is
+     * currently entitled. Exactly the string `valid` — nothing else is a
+     * synonym.
+     */
+    public function isPositive(): bool
+    {
+        return 'valid' === $this->status();
+    }
+
+    /**
+     * A cryptographically authentic negative entitlement: `revoked`, `expired`
+     * or any other non-`valid` status the issuer signed. This is a successful
+     * authoritative state, not a verification failure.
+     */
+    public function isNegative(): bool
+    {
+        return !$this->isPositive();
+    }
+
+    /**
+     * Signed refresh-lease policy. After this instant the locally verified
+     * state must be re-checked online; absent means no lease is imposed.
+     */
+    public function refreshRequiredAt(): ?int
+    {
+        $value = $this->document->license_refresh_required_at ?? null;
+
+        return \is_int($value) ? $value : null;
+    }
+
+    /**
+     * Signed grace cutoff. A transient refresh failure may keep protected
+     * features alive only until this instant; absent means no grace beyond
+     * {@see refreshRequiredAt()}.
+     */
+    public function graceUntil(): ?int
+    {
+        $value = $this->document->license_grace_until ?? null;
+
+        return \is_int($value) ? $value : null;
+    }
+
     /** Exact-host membership test. No suffix, wildcard or parent matching. */
     public function authorises(string $normalisedHost): bool
     {
