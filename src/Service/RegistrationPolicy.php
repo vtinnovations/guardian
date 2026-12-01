@@ -144,6 +144,7 @@ final class RegistrationPolicy
             'lifetime'           => $record->isLifetime(),
             'fallbackAvailable'  => $record->fallbackAvailable(),
             'hasAuthenticRecord' => true,
+            'isDemo'             => $record->isDemo(),
         ];
 
         // The issuer's own verdict comes first: a record marked anything other

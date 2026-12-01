@@ -158,13 +158,53 @@ final class RegistrationSummary
 
         $parts = [
             $this->msg('detail_key', ['%value%' => $this->mask($record?->key() ?? '')]),
-            $this->msg('detail_package', ['%value%' => '' !== $state->tier ? strtoupper($state->tier) : '—']),
+            $this->msg('detail_package', ['%value%' => $this->packageValue($state)]),
             $this->msg('detail_valid_from', ['%value%' => $this->moment($state->startsAt)]),
             $this->msg('detail_valid_until', ['%value%' => $state->lifetime ? $this->msg('detail_unlimited') : $this->moment($state->expiresAt ?? 0)]),
             $this->msg('detail_last_verified', ['%value%' => $this->moment($record?->verifiedAt() ?? 0)]),
         ];
 
         return sprintf('<div class="tl_gray" style="font-size:12px;line-height:1.7">%s</div>', implode(' · ', $parts));
+    }
+
+    /**
+     * The package row's value: Free, Pro or Demo, translated — nothing else.
+     *
+     * Display only. Entitlement is decided by RegistrationPolicy and is neither
+     * consulted nor affected here: a demo is a time-limited Pro and keeps the
+     * full feature set, it is simply named correctly on screen.
+     *
+     * Demo is read from the issuer's flag or from an explicit demo/trial
+     * package string, never inferred from anything else — not the term length,
+     * not the lifetime flag, not how close the expiry is, not the free
+     * fallback. The term is not the package: "valid until" already shows the
+     * expiry or the unlimited wording, so no Yearly/Lifetime/Trial wording
+     * belongs in this value.
+     */
+    private function packageValue(RegistrationState $state): string
+    {
+        $key = self::packageKey($state->isDemo, $state->tier);
+
+        return '' !== $key ? $this->msg($key) : '—';
+    }
+
+    /**
+     * The language key for a flag/tier pair, first match wins. Pure and static
+     * so the table can be tested without a container behind it.
+     *
+     * `trial` is this bundle's own older word for what the issuer now marks
+     * with the demo flag: a time-limited record carrying the paid feature set.
+     *
+     * @internal display only — never a gate
+     */
+    public static function packageKey(bool $isDemo, string $tier): string
+    {
+        return match (true) {
+            $isDemo, 'demo' === $tier, 'trial' === $tier => 'package_demo',
+            'free' === $tier                             => 'package_free',
+            'pro' === $tier                              => 'package_pro',
+            default                                      => '',
+        };
     }
 
     /**

@@ -559,6 +559,9 @@ $lang['license']['no_domain_configured'] = 'Für diese Installation ist keine Do
     . '(oder über die Umgebungsvariable VTINNOVATIONS_GUARDIAN_DOMAINS), bevor du eine Lizenz aktivierst.';
 $lang['license']['detail_key']            = 'Schlüssel: %value%';
 $lang['license']['detail_package']        = 'Paket: %value%';
+$lang['license']['package_free']          = 'Free';
+$lang['license']['package_pro']           = 'Pro';
+$lang['license']['package_demo']          = 'Demo';
 $lang['license']['detail_valid_from']     = 'Gültig ab: %value%';
 $lang['license']['detail_valid_until']    = 'Gültig bis: %value%';
 $lang['license']['detail_unlimited']      = 'unbefristet';

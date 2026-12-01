@@ -559,6 +559,9 @@ $lang['license']['no_domain_configured'] = 'Guardian has no configured domain fo
     . '(or via the VTINNOVATIONS_GUARDIAN_DOMAINS environment variable) before activating a licence.';
 $lang['license']['detail_key']            = 'Key: %value%';
 $lang['license']['detail_package']        = 'Package: %value%';
+$lang['license']['package_free']          = 'Free';
+$lang['license']['package_pro']           = 'Pro';
+$lang['license']['package_demo']          = 'Demo';
 $lang['license']['detail_valid_from']     = 'Valid from: %value%';
 $lang['license']['detail_valid_until']    = 'Valid until: %value%';
 $lang['license']['detail_unlimited']      = 'unlimited';

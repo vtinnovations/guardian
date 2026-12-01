@@ -56,6 +56,7 @@ final class RegistrationState
         public readonly bool $lifetime = false,
         public readonly bool $fallbackAvailable = false,
         public readonly bool $hasAuthenticRecord = false,
+        public readonly bool $isDemo = false,
     ) {
     }
 

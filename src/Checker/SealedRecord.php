@@ -116,6 +116,21 @@ final class SealedRecord
         return true === ($this->document->license_lifetime ?? false);
     }
 
+    /**
+     * Whether the issuer marked this record a demo.
+     *
+     * Written only when the licence is a demo, and then always `true`; it is
+     * never sent as `false`, so absent means "not a demo" permanently — older
+     * records predate the field and a non-demo record never carries it. A demo
+     * is a time-limited paid record, so {@see tier()} still reads `pro`: this
+     * flag is the only thing that tells the two apart. Display only — nothing
+     * about the entitlement changes.
+     */
+    public function isDemo(): bool
+    {
+        return true === ($this->document->license_is_demo ?? false);
+    }
+
     public function verifiedAt(): int
     {
         return (int) ($this->document->license_verified_at ?? 0);
